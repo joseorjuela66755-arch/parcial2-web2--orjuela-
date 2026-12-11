@@ -1,0 +1,8 @@
+node_modules
+.env
+.git
+src/generated
+uploads
+servicios
+docker-compose.yml
+*.md

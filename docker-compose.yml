@@ -1,0 +1,100 @@
+# docker-compose.yml — biblioteca: gateway + core + multas + PostgreSQL + Redis
+# Solo el gateway publica puerto (4000). core, multas, db y cache viven en la red interna.
+services:
+  gateway:
+    build: ./servicios/gateway
+    container_name: biblioteca-gateway
+    ports:
+      - "4000:4000"
+    environment:
+      PORT: 4000
+      CORE_URL: http://core:4001
+      MULTAS_URL: http://multas:4002
+      TOKEN_INTERNO: ${TOKEN_INTERNO:-token-interno-compartido-con-multas}
+    depends_on:
+      core:
+        condition: service_healthy
+      multas:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4000/salud').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  core:
+    build: .
+    container_name: biblioteca-core
+    # Aplica migraciones; siembra solo si SEMBRAR=true (por defecto sí: deja la base como la pide el enunciado)
+    command: ["sh", "-c", "npx prisma migrate deploy && if [ \"$$SEMBRAR\" = \"true\" ]; then npx prisma db seed; fi && exec node src/server.js"]
+    environment:
+      PORT: 4001
+      DATABASE_URL: postgresql://biblio:secreto123@db:5432/biblioteca
+      JWT_SECRET: ${JWT_SECRET:-cambia-esto-por-un-secreto-largo-y-aleatorio}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-2h}
+      MULTAS_URL: http://multas:4002
+      TOKEN_INTERNO: ${TOKEN_INTERNO:-token-interno-compartido-con-multas}
+      REDIS_URL: redis://cache:6379
+      UPLOADS_DIR: /app/uploads
+      SEMBRAR: ${SEMBRAR:-true}
+    volumes:
+      - uploads:/app/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+      cache:
+        condition: service_healthy
+      multas:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4001/salud').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    restart: unless-stopped
+
+  multas:
+    build: ./servicios/multas
+    container_name: biblioteca-multas
+    environment:
+      PORT: 4002
+      TOKEN_INTERNO: ${TOKEN_INTERNO:-token-interno-compartido-con-multas}
+      VALOR_MULTA_DIA: ${VALOR_MULTA_DIA:-1000}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4002/salud',{headers:{'x-token-interno':process.env.TOKEN_INTERNO}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  db:
+    image: postgres:16
+    container_name: biblioteca-db-p2
+    environment:
+      POSTGRES_USER: biblio
+      POSTGRES_PASSWORD: secreto123
+      POSTGRES_DB: biblioteca
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U biblio -d biblioteca"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  cache:
+    image: redis:7-alpine
+    container_name: biblioteca-cache
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  uploads:
