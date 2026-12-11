@@ -1,8 +1,17 @@
-// src/server.js — solo arranca
+// src/server.js — arranca HTTP + Socket.IO sobre el mismo servidor
+import http from 'node:http';
 import app from './app.js';
+import { config } from './config/index.js';
+import { iniciarSockets } from './socket.js';
 
-const PUERTO = process.env.PORT ?? 4000;
-app.listen(PUERTO, (error) => {
-  if (error) throw error; // Express 5: si el puerto está ocupado, el error llega aquí
-  console.log(`Biblioteca API en http://localhost:${PUERTO}`);
+const servidor = http.createServer(app);
+iniciarSockets(servidor);
+
+servidor.on('error', (error) => {
+  if (error.code === 'EADDRINUSE') console.error(`❌ El puerto ${config.puerto} está ocupado`);
+  throw error;
+});
+
+servidor.listen(config.puerto, () => {
+  console.log(`Biblioteca API (core) en http://localhost:${config.puerto}`);
 });
