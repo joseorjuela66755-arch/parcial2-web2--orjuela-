@@ -1,6 +1,9 @@
 // src/services/libros.service.js — capa de negocio: no conoce req, res ni códigos HTTP
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { prisma } from '../db.js';
 import { conflicto, noEncontrado } from '../errores.js';
+import { carpetaPortadas } from '../middlewares/subirPortada.js';
 
 export async function listar({ buscar, soloDisponibles, pagina, porPagina }) {
   const where = {
@@ -42,4 +45,15 @@ export async function crear({ titulo, autor, isbn, ejemplares }) {
     if (error.code === 'P2002') throw conflicto(`Ya existe un libro con el ISBN ${isbn}`);
     throw error;
   }
+}
+
+export async function actualizarPortada(id, nombreArchivo) {
+  const libro = await prisma.libro.findUnique({ where: { id } });
+  if (!libro) {
+    await fs.rm(path.join(carpetaPortadas, nombreArchivo), { force: true }); // no dejar huérfanos
+    throw noEncontrado('Libro no encontrado');
+  }
+  const actualizado = await prisma.libro.update({ where: { id }, data: { portada: `/portadas/${nombreArchivo}` } });
+  if (libro.portada) await fs.rm(path.join(carpetaPortadas, path.basename(libro.portada)), { force: true });
+  return actualizado;
 }

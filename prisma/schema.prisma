@@ -1,4 +1,4 @@
-// prisma/schema.prisma — biblioteca (Parcial 1)
+// prisma/schema.prisma — biblioteca (Parcial 2)
 
 generator client {
   provider = "prisma-client"
@@ -14,12 +14,19 @@ enum EstadoPrestamo {
   DEVUELTO
 }
 
+enum Rol {
+  SOCIO
+  BIBLIOTECARIO
+}
+
 model Socio {
-  id        Int        @id @default(autoincrement())
-  nombre    String
-  email     String     @unique
-  creadoEn  DateTime   @default(now())
-  prestamos Prestamo[]
+  id           Int        @id @default(autoincrement())
+  nombre       String
+  email        String     @unique
+  passwordHash String
+  rol          Rol        @default(SOCIO)
+  creadoEn     DateTime   @default(now())
+  prestamos    Prestamo[]
 }
 
 model Libro {
@@ -29,6 +36,7 @@ model Libro {
   isbn                  String     @unique
   ejemplaresTotales     Int
   ejemplaresDisponibles Int
+  portada               String?
   prestamos             Prestamo[]
 }
 

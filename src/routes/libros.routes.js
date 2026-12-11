@@ -1,10 +1,13 @@
-// src/routes/libros.routes.js — validación de formato en la frontera
+// src/routes/libros.routes.js — lectura pública, escritura solo BIBLIOTECARIO
 import { Router } from 'express';
 import { body, param, query } from 'express-validator';
 import * as controlador from '../controllers/libros.controller.js';
 import { validar } from '../middlewares/validar.js';
+import { verificarToken, permitirRoles } from '../middlewares/auth.js';
+import { subirPortada } from '../middlewares/subirPortada.js';
 
 const router = Router();
+const idValido = param('id').isInt({ min: 1 }).withMessage('El id debe ser un entero positivo').toInt();
 
 router.get(
   '/',
@@ -16,15 +19,12 @@ router.get(
   controlador.listar
 );
 
-router.get(
-  '/:id',
-  param('id').isInt({ min: 1 }).withMessage('El id debe ser un entero positivo').toInt(),
-  validar,
-  controlador.obtener
-);
+router.get('/:id', idValido, validar, controlador.obtener);
 
 router.post(
   '/',
+  verificarToken,
+  permitirRoles('BIBLIOTECARIO'),
   body('titulo').trim().notEmpty().withMessage('El título es obligatorio'),
   body('autor').trim().notEmpty().withMessage('El autor es obligatorio'),
   body('isbn').trim().notEmpty().withMessage('El ISBN es obligatorio'),
@@ -32,5 +32,8 @@ router.post(
   validar,
   controlador.crear
 );
+
+// Primero auth y validación del id, después Multer: no se guarda nada si no está autorizado
+router.post('/:id/portada', verificarToken, permitirRoles('BIBLIOTECARIO'), idValido, validar, subirPortada, controlador.subirPortada);
 
 export default router;

@@ -1,12 +1,16 @@
 // src/services/prestamos.service.js — las reglas de negocio de los préstamos
 import { prisma } from '../db.js';
 import { conflicto, noEncontrado } from '../errores.js';
+import { crearMulta } from '../lib/multas.js';
+import { borrar } from '../lib/cache.js';
+import { emitir } from '../socket.js';
+import { CLAVE_MAS_PRESTADOS } from './reportes.service.js';
 
 const DIA = 24 * 60 * 60 * 1000;
 const MAX_ACTIVOS = 3;
 
 export async function prestar(socioId, libroId) {
-  return prisma.$transaction(async (tx) => {
+  const prestamo = await prisma.$transaction(async (tx) => {
     const socio = await tx.socio.findUnique({ where: { id: socioId } });
     if (!socio) throw noEncontrado('Socio no encontrado');
 
@@ -26,15 +30,30 @@ export async function prestar(socioId, libroId) {
 
     return tx.prestamo.create({
       data: { socioId, libroId, fechaLimite: new Date(Date.now() + 14 * DIA) },
-      include: { libro: { select: { id: true, titulo: true } } },
+      include: { libro: { select: { id: true, titulo: true } }, socio: { select: { id: true, nombre: true } } },
     });
   });
+
+  // Después del commit: el reporte cambió y los bibliotecarios se enteran
+  await borrar(CLAVE_MAS_PRESTADOS);
+  emitir('bibliotecarios', 'prestamo:nuevo', {
+    prestamoId: prestamo.id,
+    socio: prestamo.socio,
+    libro: prestamo.libro,
+    fechaLimite: prestamo.fechaLimite,
+  });
+  return prestamo;
+}
+
+export function calcularDiasRetraso(fechaLimite, fechaDevolucion) {
+  const diferencia = fechaDevolucion.getTime() - fechaLimite.getTime();
+  return diferencia > 0 ? Math.ceil(diferencia / DIA) : 0;
 }
 
 export async function devolver(id) {
-  return prisma.$transaction(async (tx) => {
-    const prestamo = await tx.prestamo.findUnique({ where: { id } });
-    if (!prestamo) throw noEncontrado('Préstamo no encontrado');
+  const prestamo = await prisma.$transaction(async (tx) => {
+    const actual = await tx.prestamo.findUnique({ where: { id } });
+    if (!actual) throw noEncontrado('Préstamo no encontrado');
 
     // Mismo patrón: solo cambia si sigue ACTIVO (dos devoluciones simultáneas → una gana)
     const { count } = await tx.prestamo.updateMany({
@@ -44,12 +63,34 @@ export async function devolver(id) {
     if (count === 0) throw conflicto('El préstamo ya fue devuelto');
 
     await tx.libro.update({
-      where: { id: prestamo.libroId },
+      where: { id: actual.libroId },
       data: { ejemplaresDisponibles: { increment: 1 } },
     });
 
-    return tx.prestamo.findUnique({ where: { id } });
+    return tx.prestamo.findUnique({ where: { id }, include: { libro: { select: { id: true, titulo: true } } } });
   });
+
+  // La devolución YA está confirmada: un fallo de multas no la deshace
+  const diasRetraso = calcularDiasRetraso(prestamo.fechaLimite, prestamo.fechaDevolucion);
+  let multa = null;
+  if (diasRetraso > 0) {
+    try {
+      multa = await crearMulta({ prestamoId: prestamo.id, socioId: prestamo.socioId, diasRetraso });
+    } catch (error) {
+      console.error(`Multas no disponible (préstamo ${prestamo.id}):`, error.message);
+      multa = { pendiente: true, diasRetraso };
+    }
+  }
+
+  emitir(`socio:${prestamo.socioId}`, 'prestamo:devuelto', {
+    prestamoId: prestamo.id,
+    libro: prestamo.libro,
+    fechaDevolucion: prestamo.fechaDevolucion,
+    diasRetraso,
+    multa,
+  });
+
+  return { ...prestamo, diasRetraso, multa };
 }
 
 export async function historialSocio(socioId, estado) {
